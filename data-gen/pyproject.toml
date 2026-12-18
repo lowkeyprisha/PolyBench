@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "polybench-datagen"
+version = "0.2.0"
+description = "Deterministic synthetic e-commerce dataset generator and native bulk loaders for PolyBench"
+requires-python = ">=3.12"
+dependencies = [
+    "polybench-common",
+    "numpy>=2.0",
+    "pyarrow>=16",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=8"]
+
+[project.scripts]
+datagen = "datagen.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src", "../common/src"]
+addopts = "-ra"

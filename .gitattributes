@@ -1,0 +1,8 @@
+# Shell scripts, SQL, configs and JS run inside Linux containers: a CRLF checkout
+# (core.autocrlf=true on Windows) breaks shebangs and option-file parsing.
+* text=auto eol=lf
+
+*.png binary
+*.jpg binary
+*.ico binary
+*.woff2 binary

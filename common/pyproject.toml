@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "polybench-common"
+version = "0.2.0"
+description = "Shared settings, domain constants, clients and result I/O for PolyBench components"
+requires-python = ">=3.12"
+dependencies = [
+    "psycopg[binary]>=3.2",
+    "PyMySQL>=1.1",
+    "cryptography>=42", # caching_sha2_password (MySQL 8.4 default auth) over plain TCP
+    "pymongo>=4.9",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]

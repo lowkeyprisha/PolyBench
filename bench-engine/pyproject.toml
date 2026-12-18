@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "polybench-bench-engine"
+version = "0.3.0"
+description = "Closed-loop multi-process benchmark harness for PolyBench: workloads W1-W5, HDR latency histograms, container telemetry, query-plan capture"
+requires-python = ">=3.12"
+dependencies = [
+    "polybench-common",
+    "polybench-datagen",
+    "numpy>=2.0",
+    "psycopg[binary]>=3.2",
+    "PyMySQL>=1.1",
+    "pymongo>=4.9",
+    "docker>=7.1",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=8"]
+
+[project.scripts]
+benchengine = "benchengine.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src", "../common/src", "../data-gen/src"]
+addopts = "-ra"

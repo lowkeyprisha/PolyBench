@@ -1,0 +1,12 @@
+# PolyBench client toolchain (data generator, loaders, benchmark engine).
+# Exact pins: the generator's output is verified byte-for-byte against fingerprints,
+# and every pinned version installs from wheels on amd64 and arm64 (manylinux, or
+# pure Python for the Docker SDK).
+numpy==2.5.5
+pyarrow==26.0.1
+psycopg[binary]==3.3.10
+PyMySQL==1.2.4
+cryptography==51.0.1
+pymongo==4.20.3
+docker==7.2.0
+pytest==9.2.0

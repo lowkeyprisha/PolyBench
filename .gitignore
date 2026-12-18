@@ -1,0 +1,23 @@
+# Local environment (copied from .env.example by `make env`)
+.env
+
+# Benchmark artifacts are produced locally, never committed
+/results/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+.pytest_cache/
+
+# Node / Angular
+node_modules/
+dist/
+.angular/
+
+# Editors / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db

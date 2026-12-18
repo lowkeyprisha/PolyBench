@@ -1,0 +1,201 @@
+# =============================================================================
+# PolyBench — database tier (and the client tools container)
+#
+# Three engines, one resource envelope. Every limit comes from the single
+# x-db-common block below, so PostgreSQL, MySQL and MongoDB always run under
+# identical cgroup CPU / memory / swap / pid / file-descriptor limits.
+# `make verify-limits` reads the cgroup files from inside each container to prove it.
+#
+# Engine configs are baked into thin images (infra/docker/*) instead of being
+# bind-mounted: mysqld silently ignores world-writable option files, which is how
+# bind mounts from Windows and macOS hosts appear, and a baked config can't drift
+# between runs. Rebuilds are a COPY layer, so `make up` always rebuilds.
+#
+# Every ${VAR:-default} matches .env.example; the stack runs without a .env file.
+# =============================================================================
+name: polybench
+
+x-db-common: &db-common
+  restart: unless-stopped
+  # ---- the resource envelope (identical for all engines) --------------------
+  cpus: ${DB_CPUS:-2.0}
+  mem_limit: ${DB_MEM_LIMIT:-4g}
+  memswap_limit: ${DB_MEM_LIMIT:-4g} # equal to mem_limit, so the container has no swap
+  shm_size: ${DB_SHM_SIZE:-1g}
+  pids_limit: 4096
+  ulimits:
+    nofile:
+      soft: 65536
+      hard: 65536
+  # ---- operational parity ----------------------------------------------------
+  stop_grace_period: 2m # let every engine finish its shutdown checkpoint
+  networks:
+    - polybench
+  logging:
+    driver: json-file
+    options:
+      max-size: "50m"
+      max-file: "3"
+
+services:
+  postgres:
+    <<: *db-common
+    build:
+      context: .
+      dockerfile: docker/postgres/Dockerfile
+      args:
+        PG_IMAGE: ${PG_IMAGE:-postgres:16-bookworm}
+    image: polybench/postgres:local
+    container_name: polybench-postgres
+    hostname: postgres
+    labels:
+      io.polybench.role: database
+      io.polybench.engine: postgres
+    environment:
+      POSTGRES_USER: ${PG_USER:-polybench}
+      POSTGRES_PASSWORD: ${PG_PASSWORD:-polybench}
+      POSTGRES_DB: ${PG_DATABASE:-polybench}
+      # Page checksums on, matching InnoDB and WiredTiger, which always checksum pages.
+      # C.UTF-8 compares bytes, matching MongoDB (binary) and MySQL (utf8mb4_0900_bin).
+      POSTGRES_INITDB_ARGS: "--data-checksums --encoding=UTF8 --locale=C.UTF-8"
+      TZ: UTC
+    command:
+      - postgres
+      - -c
+      - config_file=/etc/postgresql/postgresql.conf
+      - -c
+      - shared_buffers=${PG_SHARED_BUFFERS:-1GB}
+      - -c
+      - effective_cache_size=${PG_EFFECTIVE_CACHE_SIZE:-3GB}
+    ports:
+      - "127.0.0.1:${PG_HOST_PORT:-55432}:5432"
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+      - ./schemas:/schemas:ro
+    healthcheck:
+      # Over TCP: during initdb the entrypoint's temporary server listens on the unix
+      # socket only, so this cannot report healthy before the real server is up.
+      test: ["CMD-SHELL", "pg_isready -q -h 127.0.0.1 -p 5432 -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 60s
+
+  mysql:
+    <<: *db-common
+    build:
+      context: .
+      dockerfile: docker/mysql/Dockerfile
+      args:
+        MYSQL_IMAGE: ${MYSQL_IMAGE:-mysql:8.4}
+    image: polybench/mysql:local
+    container_name: polybench-mysql
+    hostname: mysql
+    labels:
+      io.polybench.role: database
+      io.polybench.engine: mysql
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-polybench-root}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-polybench}
+      MYSQL_USER: ${MYSQL_USER:-polybench}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-polybench}
+      TZ: UTC
+    command:
+      - mysqld
+      - --innodb-buffer-pool-size=${MYSQL_INNODB_BUFFER_POOL_SIZE:-2G}
+    ports:
+      - "127.0.0.1:${MYSQL_HOST_PORT:-53306}:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+      - ./schemas:/schemas:ro
+    healthcheck:
+      # Over TCP: the entrypoint's init server runs with --skip-networking.
+      test: ["CMD-SHELL", "mysql -h 127.0.0.1 -P 3306 -uroot -p\"$${MYSQL_ROOT_PASSWORD}\" -e 'SELECT 1' >/dev/null 2>&1"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 60s
+
+  mongo:
+    <<: *db-common
+    build:
+      context: .
+      dockerfile: docker/mongo/Dockerfile
+      args:
+        MONGO_IMAGE: ${MONGO_IMAGE:-mongo:7.0}
+    image: polybench/mongo:local
+    container_name: polybench-mongo
+    hostname: mongo
+    labels:
+      io.polybench.role: database
+      io.polybench.engine: mongo
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_ROOT_USER:-polybench}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD:-polybench}
+      MONGO_INITDB_DATABASE: ${MONGO_DATABASE:-polybench}
+      # Address this node advertises in the replica-set config. Clients inside the
+      # compose network use replicaSet=rs0; clients on the host must add
+      # directConnection=true because "mongo" only resolves inside the network.
+      PB_MONGO_RS_HOST: mongo:27017
+      TZ: UTC
+    command:
+      - mongod
+      - --config
+      - /etc/mongo/mongod.conf
+      - --wiredTigerCacheSizeGB
+      - "${MONGO_WT_CACHE_GB:-1.5}"
+    ports:
+      - "127.0.0.1:${MONGO_HOST_PORT:-57017}:27017"
+    volumes:
+      - mongo-data:/data/db
+      - mongo-config:/data/configdb # also holds the generated replica-set keyfile
+      - ./schemas:/schemas:ro
+    healthcheck:
+      # Initiates the single-node replica set on first boot, then reports healthy
+      # only while this node is the writable PRIMARY, which is when multi-document
+      # transactions are available.
+      test: ["CMD", "polybench-mongo-healthcheck"]
+      interval: 5s
+      timeout: 15s
+      retries: 60
+      start_period: 60s
+
+  # ---- client side: data generator, loaders, benchmark engine ------------------
+  # Not part of `make up`: the `tools` profile keeps it out of `docker compose up`,
+  # and `make seed` / `make bench` start it with `docker compose run`. It has no
+  # resource limits: it is the load generator, and the engines' identical limits
+  # are what is compared. The ingest results report when it was the bottleneck.
+  tools:
+    profiles: ["tools"]
+    build:
+      context: ../tools
+      args:
+        PYTHON_IMAGE: ${TOOLS_PYTHON_IMAGE:-python:3.13-slim-trixie}
+        DOCKER_CLI_IMAGE: ${TOOLS_DOCKER_CLI_IMAGE:-docker:29-cli}
+    image: polybench/tools:local
+    labels:
+      io.polybench.role: client
+    init: true
+    working_dir: /workspace
+    environment:
+      PB_CONNECT: network
+      PB_REPO_ROOT: /workspace
+    volumes:
+      - ..:/workspace
+      # Lets datagen run infra/scripts/schema.sh (compose exec into the engines),
+      # exactly as `make schema` does from the host.
+      - /var/run/docker.sock:/var/run/docker.sock
+    shm_size: 512m # MySQL LOAD DATA spool files live in /dev/shm
+    networks:
+      - polybench
+
+networks:
+  polybench:
+    name: polybench
+    driver: bridge
+
+volumes:
+  pg-data:
+  mysql-data:
+  mongo-data:
+  mongo-config:
